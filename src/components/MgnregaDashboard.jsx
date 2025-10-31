@@ -11,14 +11,17 @@ const MGNREGADataViewer = () => {
     state: "",
     district: "",
   });
-  const [apiData, setApiData] = useState(null);
+  const [apiData, setApiData] = useState([]);
   const [loading, setLoading] = useState(false);
   const [showPopup, setShowPopup] = useState(false);
   const [detectedLocation, setDetectedLocation] = useState(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const rowsPerPage = 10;
 
   const years = ["2024-2025", "2023-2024", "2022-2023", "2021-2022"];
   const months = [
-    "Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
   ];
 
   const normalize = (text) =>
@@ -45,7 +48,7 @@ const MGNREGADataViewer = () => {
       });
   }, []);
 
-  // Detect user location after CSV loaded
+  // Detect user location
   useEffect(() => {
     if (csvData.length === 0) return;
     if (navigator.geolocation) {
@@ -57,15 +60,13 @@ const MGNREGADataViewer = () => {
     } else setShowPopup(true);
   }, [csvData]);
 
-  // Handle successful location detection
   const handlePositionSuccess = async (pos) => {
     const { latitude, longitude } = pos.coords;
-
     try {
-      const response = await fetch(
+      const res = await fetch(
         `https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json`
       );
-      const data = await response.json();
+      const data = await res.json();
       const address = data.address;
       const stateName = normalize(address.state || "");
       const districtName = normalize(address.state_district || "");
@@ -73,7 +74,6 @@ const MGNREGADataViewer = () => {
       const foundState = csvData.find(
         (d) => normalize(d.state_name) === stateName
       );
-
       const foundDistrict = csvData.find(
         (d) =>
           normalize(d.state_name) === stateName &&
@@ -96,95 +96,114 @@ const MGNREGADataViewer = () => {
           foundState.state_code,
           foundDistrict.district_code
         );
-      } else {
-        setShowPopup(true);
-      }
-    } catch (error) {
-      console.error("Location error:", error);
+      } else setShowPopup(true);
+    } catch (err) {
+      console.error(err);
       setShowPopup(true);
     }
   };
 
-  // Filter districts based on state
   useEffect(() => {
     if (selected.state) {
-      const filtered = csvData.filter(
-        (d) => d.state_code === selected.state
-      );
+      const filtered = csvData.filter((d) => d.state_code === selected.state);
       setDistricts(filtered);
-    } else {
-      setDistricts([]);
-    }
+    } else setDistricts([]);
   }, [selected.state, csvData]);
 
-  // Fetch API data
+  // ✅ API Fetch Function
   const fetchData = async (
     year = selected.year,
     month = selected.month,
     state = selected.state,
     district = selected.district
   ) => {
-    if (!year || !month || !state || !district)
-      return alert("Please select all fields!");
+    if (!year || !state)
+      return alert("Please select Year and State!");
 
     setLoading(true);
-    setApiData(null);
+    setApiData([]);
+    setCurrentPage(1);
 
     try {
-      const url = `https://api.data.gov.in/resource/ee03643a-ee4c-48c2-ac30-9f2ff26ab722?api-key=579b464db66ec23bdd0000013c3534436fd642404fa1d84db4da1d56&format=json&limit=100&filters[fin_year]=${year}&filters[month]=${month}&filters[state_code]=${state}&filters[district_code]=${district}`;
+      let url = `https://api.data.gov.in/resource/ee03643a-ee4c-48c2-ac30-9f2ff26ab722`;
+      const apiKey = `579b464db66ec23bdd0000013c3534436fd642404fa1d84db4da1d56`;
+      url += `?api-key=${apiKey}&format=json&limit=100&filters[fin_year]=${year}`;
+
+      // Build filters
+      if (month !== "All Months") url += `&filters[month]=${month}`;
+      url += `&filters[state_code]=${state}`;
+      if (district) url += `&filters[district_code]=${district}`;
+
       const res = await fetch(url);
       const data = await res.json();
-      setApiData(data.records || []);
+      if (data.records?.length > 0) setApiData(data.records);
     } catch (error) {
-      console.error(error);
+      console.error("API Error:", error);
     } finally {
       setLoading(false);
     }
   };
 
+  // Pagination
+  const totalPages = Math.ceil(apiData.length / rowsPerPage);
+  const currentData = apiData.slice(
+    (currentPage - 1) * rowsPerPage,
+    currentPage * rowsPerPage
+  );
+
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-[#f5f7fa] font-sans">
       {/* Header */}
-      <header className="bg-gradient-to-r from-[#0C3B70] via-[#144f99] to-[#0C3B70] text-white py-5 shadow-md">
+      <header className="bg-linear-to-r from-[#0C3B70] via-[#144f99] to-[#0C3B70] text-white py-5 shadow-lg">
         <div className="container mx-auto text-center">
-          <h1 className="text-3xl font-bold tracking-wide">
-            MGNREGA District Performance Portal
-          </h1>
-          <p className="text-sm mt-1 text-blue-100">
+          <h1 className="text-3xl font-bold">MGNREGA District Performance Portal</h1>
+          <p className="text-sm text-blue-100 mt-1">
             Ministry of Rural Development, Government of India
           </p>
         </div>
       </header>
 
-      {/* Popup for denied location */}
+      {/* Loader */}
+      {loading && (
+        <div className="fixed inset-0 bg-white bg-opacity-40 flex flex-col items-center justify-center z-50 backdrop-blur-sm">
+          <div className="w-16 h-16 border-4 border-white border-t-[#FFD700] rounded-full animate-spin"></div>
+          <p className="text-black mt-4 text-lg font-medium tracking-wide">
+            Fetching Data, Please Wait...
+          </p>
+        </div>
+      )}
+
+      {/* Popup */}
       {showPopup && (
         <div className="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-50">
-          <div className="bg-white text-gray-800 p-6 rounded-xl shadow-lg w-80 text-center">
-            <h3 className="text-lg font-semibold mb-2">📍 Location Access Required</h3>
-            <p className="text-sm mb-4">
-              Please enable location services or select manually.
+          <div className="bg-white p-6 rounded-lg text-center shadow-lg w-80">
+            <h3 className="font-semibold mb-2 text-lg text-[#0C3B70]">
+              📍 Location Access Required
+            </h3>
+            <p className="text-sm mb-4 text-gray-600">
+              Please allow location access or select manually.
             </p>
             <button
+              className="bg-[#0C3B70] text-white px-4 py-2 rounded hover:bg-[#144f99]"
               onClick={() => setShowPopup(false)}
-              className="bg-blue-700 text-white px-4 py-2 rounded-lg hover:bg-blue-800"
             >
-              Okay
+              OK
             </button>
           </div>
         </div>
       )}
 
+      {/* Main */}
       <main className="container mx-auto py-8 px-4">
-        {/* Location Info */}
         {detectedLocation && (
-          <div className="bg-green-100 border border-green-300 text-green-800 text-center py-2 rounded-lg mb-6 font-medium">
-            ✅ Displaying data for {detectedLocation.district}, {detectedLocation.state}
+          <div className="bg-green-100 border border-green-400 text-green-800 text-center py-2 rounded-lg mb-6 font-medium">
+            ✅ Showing data for {detectedLocation.district}, {detectedLocation.state}
           </div>
         )}
 
         {/* Filters */}
-        <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200 mb-8">
-          <h2 className="text-xl font-semibold mb-4 text-[#0C3B70] border-b pb-2">
+        <div className="bg-white shadow-lg rounded-xl p-6 border border-gray-200 mb-8">
+          <h2 className="text-xl font-semibold text-[#0C3B70] mb-4 border-b pb-2">
             Filter MGNREGA Data
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -192,12 +211,12 @@ const MGNREGADataViewer = () => {
             <select
               className="p-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
               value={selected.year}
-              onChange={(e) => setSelected({ ...selected, year: e.target.value })}
+              onChange={(e) =>
+                setSelected({ ...selected, year: e.target.value })
+              }
             >
               {years.map((y) => (
-                <option key={y} value={y}>
-                  {y}
-                </option>
+                <option key={y} value={y}>{y}</option>
               ))}
             </select>
 
@@ -205,12 +224,13 @@ const MGNREGADataViewer = () => {
             <select
               className="p-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
               value={selected.month}
-              onChange={(e) => setSelected({ ...selected, month: e.target.value })}
+              onChange={(e) =>
+                setSelected({ ...selected, month: e.target.value })
+              }
             >
+              <option value="All Months">All Months</option>
               {months.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
+                <option key={m} value={m}>{m}</option>
               ))}
             </select>
 
@@ -219,7 +239,11 @@ const MGNREGADataViewer = () => {
               className="p-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
               value={selected.state}
               onChange={(e) =>
-                setSelected({ ...selected, state: e.target.value, district: "" })
+                setSelected({
+                  ...selected,
+                  state: e.target.value,
+                  district: "",
+                })
               }
             >
               <option value="">Select State</option>
@@ -238,7 +262,7 @@ const MGNREGADataViewer = () => {
                 setSelected({ ...selected, district: e.target.value })
               }
             >
-              <option value="">Select District</option>
+              <option value="">All District's</option>
               {districts.map((d, i) => (
                 <option key={i} value={d.district_code}>
                   {d.district_name}
@@ -253,59 +277,75 @@ const MGNREGADataViewer = () => {
               className="bg-[#0C3B70] text-white px-8 py-2 rounded-lg hover:bg-[#144f99] transition"
               disabled={loading}
             >
-              {loading ? "Fetching Data..." : "View Performance"}
+              View Performance
             </button>
           </div>
         </div>
 
-        {/* Data Table */}
-        {apiData && (
+        {/* Table */}
+        {!loading && apiData.length > 0 && (
           <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
             <h2 className="text-xl font-semibold mb-4 text-[#0C3B70] border-b pb-2">
               District Performance Data
             </h2>
-            {loading && <p className="text-center text-gray-600">Loading...</p>}
-            {apiData.length > 0 ? (
-              <div className="overflow-x-auto">
-                <table className="min-w-full border text-sm">
-                  <thead className="bg-[#0C3B70] text-white">
-                    <tr>
-                      {Object.keys(apiData[0]).map((key) => (
-                        <th key={key} className="p-2 border text-left">
-                          {key}
-                        </th>
+            <div className="overflow-x-auto">
+              <table className="min-w-full border text-sm">
+                <thead className="bg-[#0C3B70] text-white">
+                  <tr>
+                    {Object.keys(apiData[0]).map((key) => (
+                      <th key={key} className="p-2 border text-left">
+                        {key}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {currentData.map((row, i) => (
+                    <tr
+                      key={i}
+                      className="odd:bg-gray-50 even:bg-white hover:bg-blue-50"
+                    >
+                      {Object.values(row).map((val, j) => (
+                        <td key={j} className="p-2 border">
+                          {val}
+                        </td>
                       ))}
                     </tr>
-                  </thead>
-                  <tbody>
-                    {apiData.map((row, i) => (
-                      <tr
-                        key={i}
-                        className="odd:bg-gray-50 even:bg-white hover:bg-blue-50"
-                      >
-                        {Object.values(row).map((val, j) => (
-                          <td key={j} className="p-2 border">
-                            {val}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Pagination */}
+            <div className="flex justify-between items-center mt-4 text-sm">
+              <p>
+                Page {currentPage} of {totalPages}
+              </p>
+              <div>
+                <button
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  disabled={currentPage === 1}
+                  className="px-3 py-1 border rounded mr-2 disabled:opacity-50"
+                >
+                  Prev
+                </button>
+                <button
+                  onClick={() =>
+                    setCurrentPage((p) => Math.min(totalPages, p + 1))
+                  }
+                  disabled={currentPage === totalPages}
+                  className="px-3 py-1 border rounded disabled:opacity-50"
+                >
+                  Next
+                </button>
               </div>
-            ) : (
-              !loading && (
-                <p className="text-center text-gray-500 mt-4">
-                  No records found for selected filters.
-                </p>
-              )
-            )}
+            </div>
           </div>
         )}
       </main>
 
       {/* Footer */}
-      <footer className="bg-[#0C3B70] text-white text-center py-3 mt-8">
+      <footer className="bg-[#0C3B70] text-white text-center py-3 mt-8 shadow-inner">
         <p className="text-sm">
           © {new Date().getFullYear()} Ministry of Rural Development | Data Source: data.gov.in
         </p>
